@@ -55,7 +55,7 @@ touch "$SPAN_LOGS_FILE"
 
 # Start uvicorn with 8 workers for better concurrency
 # Note: --reload doesn't work with multiple workers, so we remove it for production
-uvicorn load_test_agent.main:app --host 0.0.0.0 --port $FAST_API_PORT --workers 8 --reload > "$FASTAPI_LOG_FILE" 2>&1 &
+uvicorn load_test_agent.main:app --host 0.0.0.0 --port $FAST_API_PORT --workers 8 --reload --reload-dir load_test_agent > "$FASTAPI_LOG_FILE" 2>&1 &
 FAST_API_PID=$!
 echo "FastAPI started with PID: $FAST_API_PID"
 
@@ -63,12 +63,14 @@ echo "FastAPI started with PID: $FAST_API_PID"
 # Function to cleanup on exit
 cleanup() {
     echo -e "\nShutting down LiteLLM (PID: $LITELLM_PID)..."
-    kill $LITELLM_PID 2>/dev/null
+    # Kill the entire process group to ensure all workers are terminated
+    kill -TERM -$LITELLM_PID 2>/dev/null || kill $LITELLM_PID 2>/dev/null
     wait $LITELLM_PID 2>/dev/null
     echo "LiteLLM stopped."
 
     echo -e "\nShutting down FastAPI (PID: $FAST_API_PID)..."
-    kill $FAST_API_PID 2>/dev/null
+    # Kill the entire process group to ensure all workers are terminated
+    kill -TERM -$FAST_API_PID 2>/dev/null || kill $FAST_API_PID 2>/dev/null
     wait $FAST_API_PID 2>/dev/null
     echo "FastAPI stopped."
     exit 0
