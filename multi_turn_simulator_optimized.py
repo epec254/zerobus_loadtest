@@ -29,7 +29,35 @@ import requests
 
 load_dotenv()
 
+import mlflow
+mlflow.openai.autolog()
 
+# Global OpenAI client configuration
+_GLOBAL_CLIENT = None
+_GLOBAL_MODEL = None
+
+def get_global_client():
+    """Get or create the global OpenAI client."""
+    global _GLOBAL_CLIENT, _GLOBAL_MODEL
+    
+    if _GLOBAL_CLIENT is None:
+        port = os.getenv("LITE_LLM_PORT")
+        if not port:
+            raise ValueError("LITE_LLM_PORT environment variable must be set.")
+        llm_base_url = f"http://localhost:{port}"
+        
+        api_key = os.getenv("LITELLM_MASTER_KEY")
+        if not api_key:
+            raise ValueError("LITELLM_MASTER_KEY environment variable must be set.")
+        
+        _GLOBAL_CLIENT = openai.OpenAI(base_url=llm_base_url, api_key=api_key)
+        
+    if _GLOBAL_MODEL is None:
+        _GLOBAL_MODEL = os.getenv("SIM_MODEL_NAME")
+        if not _GLOBAL_MODEL:
+            raise ValueError("SIM_MODEL_NAME environment variable must be set.")
+    
+    return _GLOBAL_CLIENT, _GLOBAL_MODEL
 class PersonalityTrait(Enum):
     """User personality traits that affect conversation style."""
     PATIENT = "patient"
@@ -178,8 +206,22 @@ class ResponseTemplates:
     }
     
     @classmethod
-    def get_closing(cls, end_reason: str, traits: List[PersonalityTrait]) -> str:
-        """Get a closing message based on reason and personality."""
+    def get_closing(cls, end_reason: str, traits: List[PersonalityTrait], use_llm: bool = True) -> str:
+        """Get a closing message based on reason and personality.
+        
+        Args:
+            end_reason: Reason for ending the conversation
+            traits: List of personality traits
+            use_llm: Whether to use LLM generation (default True)
+        
+        Returns:
+            Closing message string
+        """
+        # Use LLM generation by default
+        if use_llm:
+            return cls._generate_closing_with_llm(end_reason, traits)
+        
+        # Otherwise fall back to templates
         # Determine primary trait for selection
         if PersonalityTrait.FRUSTRATED in traits:
             trait_key = "frustrated"
@@ -197,6 +239,61 @@ class ResponseTemplates:
             templates = cls.CLOSING_TEMPLATES.get((end_reason, "any"), ["bye", "thanks", "ok"])
         
         return random.choice(templates)
+    @mlflow.trace
+    @staticmethod
+    def _generate_closing_with_llm(reason: str, traits: List[PersonalityTrait]) -> str:
+        """Generate a closing message using LLM based on the reason."""
+        client, model = get_global_client()
+        
+        # Determine tone based on personality traits
+        if PersonalityTrait.FRUSTRATED in traits:
+            base_tone = "frustrated"
+        elif PersonalityTrait.BRIEF in traits:
+            base_tone = "brief"
+        elif PersonalityTrait.PATIENT in traits:
+            base_tone = "patient"
+        else:
+            base_tone = "neutral"
+        
+        # Adjust tone based on end reason
+        if reason == "all_issues_resolved":
+            tone = "satisfied" if base_tone != "frustrated" else "relieved but still frustrated"
+            examples = ["thanks that worked", "ok great thanks", "perfect thanks", "all good now"]
+        elif reason == "satisfied":
+            tone = "content" if base_tone != "frustrated" else "grudgingly satisfied"
+            examples = ["ok thanks", "that helps", "got it thanks", "sounds good"]
+        elif reason == "no_progress":
+            tone = "frustrated"
+            examples = ["this isn't working", "forget it", "nevermind", "i'll call instead"]
+        elif reason == "too_frustrated":
+            tone = "very frustrated"
+            examples = ["this is useless", "forget it", "waste of time", "bye"]
+        else:
+            tone = base_tone
+            examples = ["gotta go", "ok bye", "i'll check later", "thanks anyway"]
+        
+        system_prompt = f"""Type a SHORT chat closing message.
+
+Tone: {tone}
+Good examples: {examples}
+
+RULES:
+- Maximum 10 words
+- Type like you're in chat (lowercase ok)
+- Be natural and brief
+- NO formal language"""
+        
+        response = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": "Type your closing message (max 10 words):"}
+            ],
+            temperature=0.7,
+            max_tokens=30
+        )
+        
+        return response.choices[0].message.content.strip()
     
     @classmethod
     def get_followup(cls, scenario: str) -> str:
@@ -407,28 +504,8 @@ class PersonaGenerator:
 class OptimizedUserSimulator:
     """Optimized LLM-powered user simulator with caching and templates."""
     
-    def __init__(self, llm_base_url: str = None, 
-                 api_key: str = None, model: str = None,
-                 use_cache: bool = True, use_templates: bool = True):
-        # Use environment variables with fallbacks
-        if llm_base_url is None:
-            port = os.getenv("LITE_LLM_PORT")
-            if not port:
-                raise ValueError("LITE_LLM_PORT environment variable must be set.")
-            llm_base_url = f"http://localhost:{port}"
-        
-        if api_key is None:
-            api_key = os.getenv("LITELLM_MASTER_KEY")
-            if not api_key:
-                raise ValueError("LITELLM_MASTER_KEY environment variable must be set.")
-        
-        if model is None:
-            model = os.getenv("SIM_MODEL_NAME")
-            if not model:
-                raise ValueError("SIM_MODEL_NAME environment variable must be set.")
-        
-        self.client = openai.OpenAI(base_url=llm_base_url, api_key=api_key)
-        self.model = model
+    def __init__(self, use_cache: bool = True, use_templates: bool = True):
+        # Initialize without storing client - will use global client as needed
         self.use_cache = use_cache
         self.use_templates = use_templates
         self.cache = ResponseCache() if use_cache else None
@@ -458,6 +535,8 @@ class OptimizedUserSimulator:
                 return cached
         
         # Fall back to LLM
+        client, model = get_global_client()
+        
         system_prompt = f"""You are {persona.name}, a customer typing in a chat support window.
 
 You need help with: {first_issue.description}
@@ -473,8 +552,8 @@ Personality: {'frustrated and brief' if PersonalityTrait.FRUSTRATED in persona.p
         user_prompt = "Type your first message (remember: 15-30 words, casual chat style):"
         
         self.llm_calls += 1
-        response = self.client.chat.completions.create(
-            model=self.model,
+        response = client.chat.completions.create(
+            model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
@@ -509,12 +588,8 @@ Personality: {'frustrated and brief' if PersonalityTrait.FRUSTRATED in persona.p
         should_end, end_reason = self._should_end_conversation(persona, state)
         
         if should_end:
-            # Use template for closing
-            if self.use_templates:
-                closing = ResponseTemplates.get_closing(end_reason, persona.personality_traits)
-                self.template_uses += 1
-            else:
-                closing = self._generate_closing_message(persona, state, end_reason)
+            # Generate closing message using LLM
+            closing = self._generate_llm_closing(end_reason, persona.personality_traits)
             return closing, True, end_reason
         
         # Generate continuation
@@ -562,6 +637,8 @@ Personality: {'frustrated and brief' if PersonalityTrait.FRUSTRATED in persona.p
             return result
         
         # Fall back to LLM for complex analysis
+        client, model = get_global_client()
+        
         system_prompt = """Analyze the agent's response and return JSON with:
 1. "addressed_issues": list of issue descriptions that were meaningfully resolved
 2. "satisfaction_delta": float between -0.2 and 0.2 for satisfaction change
@@ -575,8 +652,8 @@ Issues to check:
         system_prompt += "\nReturn only valid JSON."
         
         self.llm_calls += 1
-        response = self.client.chat.completions.create(
-            model=self.model,
+        response = client.chat.completions.create(
+            model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": f"Agent response: {agent_response}"}
@@ -669,17 +746,30 @@ Issues to check:
         
         return False, ""
     
-    def _generate_closing_message(self, persona: Persona, state: ConversationState, 
-                                 reason: str) -> str:
-        """Generate a closing message based on the reason."""
-        # This is only called if templates are disabled
+    @mlflow.trace
+    def _generate_llm_closing(self, reason: str, traits: List[PersonalityTrait]) -> str:
+        """Generate a closing message using LLM based on the reason and personality traits."""
         self.llm_calls += 1
         
+        # Use global client
+        client, model = get_global_client()
+        
+        # Determine tone based on personality traits
+        if PersonalityTrait.FRUSTRATED in traits:
+            base_tone = "frustrated"
+        elif PersonalityTrait.BRIEF in traits:
+            base_tone = "brief"
+        elif PersonalityTrait.PATIENT in traits:
+            base_tone = "patient"
+        else:
+            base_tone = "neutral"
+        
+        # Adjust tone based on end reason
         if reason == "all_issues_resolved":
-            tone = "satisfied"
+            tone = "satisfied" if base_tone != "frustrated" else "relieved but still frustrated"
             examples = ["thanks that worked", "ok great thanks", "perfect thanks", "all good now"]
         elif reason == "satisfied":
-            tone = "content"
+            tone = "content" if base_tone != "frustrated" else "grudgingly satisfied"
             examples = ["ok thanks", "that helps", "got it thanks", "sounds good"]
         elif reason == "no_progress":
             tone = "frustrated"
@@ -688,7 +778,7 @@ Issues to check:
             tone = "very frustrated"
             examples = ["this is useless", "forget it", "waste of time", "bye"]
         else:
-            tone = "neutral"
+            tone = base_tone
             examples = ["gotta go", "ok bye", "i'll check later", "thanks anyway"]
         
         system_prompt = f"""Type a SHORT chat closing message.
@@ -702,8 +792,8 @@ RULES:
 - Be natural and brief
 - NO formal language"""
         
-        response = self.client.chat.completions.create(
-            model=self.model,
+        response = client.chat.completions.create(
+            model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": "Type your closing message (max 10 words):"}
@@ -737,6 +827,7 @@ RULES:
                 return cached
         
         # Generate with strict constraints from the start
+        client, model = get_global_client()
         max_words = 15 if PersonalityTrait.BRIEF in persona.personality_traits else 20
         
         system_prompt = f"""You are typing in a chat window.
@@ -752,8 +843,8 @@ Action: {scenario}
 Type your message ({max_words} words MAX):"""
         
         self.llm_calls += 1
-        response = self.client.chat.completions.create(
-            model=self.model,
+        response = client.chat.completions.create(
+            model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": f"Agent said: {agent_response[:200]}"}
@@ -905,6 +996,7 @@ class ConversationOrchestrator:
         self.persona_generator = persona_generator
         self.verbose = verbose
     
+    @mlflow.trace
     def run_conversation(self, persona: Optional[Persona] = None, 
                         force_multi_domain: bool = False) -> ConversationState:
         """Run a complete multi-turn conversation."""
@@ -961,7 +1053,23 @@ class ConversationOrchestrator:
                     
                     if should_end:
                         print(f"👤 User: {user_response}\n")
-                        state.messages.append({"role": "user", "content": user_response})
+                        
+                        # Send the final message to the agent
+                        try:
+                            final_agent_response, final_messages, _ = self.agent_client.send_message(
+                                user_response,
+                                state.messages,
+                                persona.customer_id,
+                                state.session_id
+                            )
+                            print(f"🤖 Agent: {final_agent_response}\n")
+                            state.messages = final_messages
+                            state.agent_responses.append(final_agent_response)
+                        except Exception as e:
+                            print(f"⚠️ Could not send final message to agent: {e}")
+                            # Still append the user message even if agent call fails
+                            state.messages.append({"role": "user", "content": user_response})
+                        
                         state.should_end = True
                         state.end_reason = end_reason
                         break
@@ -1042,10 +1150,17 @@ def main():
     # Initialize components
     print("Initializing optimized multi-turn conversation simulator...")
     
+    # Initialize global client if custom URL/model provided
+    if args.llm_url or args.llm_model:
+        # Override environment variables if command line args provided
+        if args.llm_url:
+            port = args.llm_url.split(':')[-1].split('/')[0]
+            os.environ['LITE_LLM_PORT'] = port
+        if args.llm_model:
+            os.environ['SIM_MODEL_NAME'] = args.llm_model
+    
     persona_generator = PersonaGenerator()
     user_simulator = OptimizedUserSimulator(
-        llm_base_url=args.llm_url,
-        model=args.llm_model,
         use_cache=not args.no_cache,
         use_templates=not args.no_templates
     )
