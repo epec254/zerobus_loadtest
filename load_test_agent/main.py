@@ -5,12 +5,14 @@ import asyncio
 from fastapi import FastAPI
 from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
-# from openai import OpenAI
-from langfuse.openai import AsyncOpenAI # this supports OTEL + MLflow too
+
+
+
 from . import tools
 from .utils import function_to_schema
-from .init_trace import start_tracing, log_user_session
-from langfuse import observe
+from .tracing.trace_provider import start_tracing, log_user_session, trace_func, update_trace_previews
+
+from .tracing.openai_client import get_openai_client
 
 start_tracing()
 
@@ -19,17 +21,17 @@ class Agent:
     An agent that can have a conversation and use tools.
     """
     def __init__(self):
+
         # Get environment variables
-        LITELLM_MASTER_KEY = os.getenv("LITELLM_MASTER_KEY")
-        LITE_LLM_PORT = os.getenv("LITE_LLM_PORT")
+        
         self.model_name = os.getenv("MODEL_NAME")
 
-        if not LITE_LLM_PORT or not LITELLM_MASTER_KEY or not self.model_name:
-            raise ValueError("LITE_LLM_PORT, LITELLM_MASTER_KEY, MODEL_NAME environment variables must be set.")
-
-        base_url = f"http://localhost:{LITE_LLM_PORT}"
+        if not self.model_name:
+            raise ValueError("MODEL_NAME environment variable must be set.")
+        
         # Initialize the async OpenAI client
-        self.client = AsyncOpenAI(api_key=LITELLM_MASTER_KEY, base_url=base_url)
+        # this varies based on the tracing backend configuration
+        self.client = get_openai_client()
 
 
         # The list of available tools
@@ -68,11 +70,11 @@ class Agent:
             function_to_schema(tools.escalate_to_human_agent),
         ]
 
-    @observe(as_type="span")
+    @trace_func(span_type="PARSER")
     async def get_system_message(self, customer_id: str) -> dict:
         return {"role": "system", "content": f"You are a helpful telco customer support agent. Your customer ID is {customer_id}. Do not ask for it."}
 
-    @observe(as_type="agent")
+    @trace_func(span_type="AGENT")
     async def chat(self, messages: list, customer_id: str, session_id: Optional[str] = None) -> dict:
         """
         Runs a single turn of the conversation.
@@ -82,6 +84,7 @@ class Agent:
         if not session_id:
             session_id = str(uuid.uuid4())
 
+        input_message = messages[-1]["content"]
 
         log_user_session(customer_id, session_id)
         
@@ -130,7 +133,6 @@ class Agent:
                         {
                             "tool_call_id": tool_call.id,
                             "role": "tool",
-                            "name": function_name,
                             "content": function_response,
                         }
                     )
@@ -152,6 +154,8 @@ class Agent:
         if iteration == max_iterations:
             messages.append({"role": "assistant", "content": response.choices[0].message.content})
         
+        update_trace_previews(input=input_message, output=messages[-1]["content"])
+
         return {"messages": messages, "session_id": session_id}
 
 app = FastAPI()
