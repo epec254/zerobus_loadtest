@@ -8,6 +8,7 @@ while maintaining realistic conversation flow.
 
 import argparse
 import json
+import os
 import random
 import sys
 import time
@@ -406,9 +407,26 @@ class PersonaGenerator:
 class OptimizedUserSimulator:
     """Optimized LLM-powered user simulator with caching and templates."""
     
-    def __init__(self, llm_base_url: str = "http://0.0.0.0:4000", 
-                 api_key: str = "sk-1234567890", model: str = "gpt-5-nano",
+    def __init__(self, llm_base_url: str = None, 
+                 api_key: str = None, model: str = None,
                  use_cache: bool = True, use_templates: bool = True):
+        # Use environment variables with fallbacks
+        if llm_base_url is None:
+            port = os.getenv("LITE_LLM_PORT")
+            if not port:
+                raise ValueError("LITE_LLM_PORT environment variable must be set.")
+            llm_base_url = f"http://localhost:{port}"
+        
+        if api_key is None:
+            api_key = os.getenv("LITELLM_MASTER_KEY")
+            if not api_key:
+                raise ValueError("LITELLM_MASTER_KEY environment variable must be set.")
+        
+        if model is None:
+            model = os.getenv("SIM_MODEL_NAME")
+            if not model:
+                raise ValueError("SIM_MODEL_NAME environment variable must be set.")
+        
         self.client = openai.OpenAI(base_url=llm_base_url, api_key=api_key)
         self.model = model
         self.use_cache = use_cache
@@ -653,27 +671,42 @@ Issues to check:
     
     def _generate_closing_message(self, persona: Persona, state: ConversationState, 
                                  reason: str) -> str:
-        """Generate a closing message using LLM as fallback."""
+        """Generate a closing message based on the reason."""
         # This is only called if templates are disabled
         self.llm_calls += 1
         
-        tone_map = {
-            "all_issues_resolved": "satisfied",
-            "satisfied": "content",
-            "no_progress": "frustrated",
-            "too_frustrated": "very frustrated"
-        }
-        tone = tone_map.get(reason, "neutral")
+        if reason == "all_issues_resolved":
+            tone = "satisfied"
+            examples = ["thanks that worked", "ok great thanks", "perfect thanks", "all good now"]
+        elif reason == "satisfied":
+            tone = "content"
+            examples = ["ok thanks", "that helps", "got it thanks", "sounds good"]
+        elif reason == "no_progress":
+            tone = "frustrated"
+            examples = ["this isn't working", "forget it", "nevermind", "i'll call instead"]
+        elif reason == "too_frustrated":
+            tone = "very frustrated"
+            examples = ["this is useless", "forget it", "waste of time", "bye"]
+        else:
+            tone = "neutral"
+            examples = ["gotta go", "ok bye", "i'll check later", "thanks anyway"]
         
         system_prompt = f"""Type a SHORT chat closing message.
+
 Tone: {tone}
-Maximum 10 words, casual chat style."""
+Good examples: {examples}
+
+RULES:
+- Maximum 10 words
+- Type like you're in chat (lowercase ok)
+- Be natural and brief
+- NO formal language"""
         
         response = self.client.chat.completions.create(
             model=self.model,
             messages=[
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": "Type your closing message:"}
+                {"role": "user", "content": "Type your closing message (max 10 words):"}
             ],
             temperature=0.7,
             max_tokens=30
@@ -800,7 +833,10 @@ Type your message ({max_words} words MAX):"""
 class AgentClient:
     """Simple client for the agent API."""
     
-    def __init__(self, base_url: str = "http://127.0.0.1:8010"):
+    def __init__(self, base_url: str = None):
+        if base_url is None:
+            port = os.getenv("FAST_API_PORT", "8010")
+            base_url = f"http://127.0.0.1:{port}"
         self.base_url = base_url
         self.api_url = f"{base_url}/chat"
     
@@ -982,12 +1018,12 @@ def main():
     parser = argparse.ArgumentParser(description='Optimized Multi-turn Conversational Simulator')
     parser.add_argument('--num-conversations', type=int, default=1,
                        help='Number of conversations to simulate')
-    parser.add_argument('--agent-url', default='http://127.0.0.1:8010',
-                       help='Agent API URL')
-    parser.add_argument('--llm-url', default='http://0.0.0.0:4000',
-                       help='LLM API URL')
-    parser.add_argument('--llm-model', default='gpt-5',
-                       help='LLM model name')
+    parser.add_argument('--agent-url', default=None,
+                       help='Agent API URL (defaults to http://127.0.0.1:$FAST_API_PORT)')
+    parser.add_argument('--llm-url', default=None,
+                       help='LLM API URL (defaults to http://localhost:$LITE_LLM_PORT)')
+    parser.add_argument('--llm-model', default=None,
+                       help='LLM model name (defaults to $SIM_MODEL_NAME)')
     parser.add_argument('--export-json', type=str,
                        help='Export conversations to JSON file')
     parser.add_argument('--verbose', action='store_true',
