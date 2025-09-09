@@ -67,7 +67,7 @@ def get_otel_tracer_with_langfuse():
             }
         )))
         # Also add FileSpanExporter to write spans to a file
-        provider.add_span_processor(BatchSpanProcessor(FileSpanExporter("traces.jsonl")))
+        provider.add_span_processor(BatchSpanProcessor(FileSpanExporter()))
         trace.set_tracer_provider(provider)
         _langfuse_client = Langfuse(tracer_provider=provider) # connect langfuse in to send its spans to DBX too
         _otel_tracer = trace.get_tracer(__name__)
