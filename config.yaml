@@ -1,0 +1,16 @@
+# LiteLLM Configuration for Azure OpenAI GPT-5 and o3
+# Following the Claude responses API tutorial setup
+
+model_list:
+  - model_name: gpt-4o-mini
+    litellm_params:
+      model: azure/ep-gpt-4o-mini
+      api_key: os.environ/AZURE_API_KEY
+      api_base: os.environ/AZURE_API_BASE
+      api_version: os.environ/AZURE_API_VERSION
+      drop_params: true
+      model_info:
+        base_model: azure/gpt-4o-mini
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY  # Change this to a secure key
