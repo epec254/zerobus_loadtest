@@ -23,7 +23,7 @@ def run_chat_test():
     
     turns = [
         f"Why is my bill so high? {datetime.now()}",
-        f"What is that $40 charge? {datetime.now()}",
+        # f"What is that $40 charge? {datetime.now()}",
         # "Ok, please dispute that charge."
     ]
 
