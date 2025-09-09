@@ -20,8 +20,8 @@ fi
 ##############
 # Kill any existing processes on the ports
 ##############
-kill $(lsof -t -i:$FAST_API_PORT) || true
-kill $(lsof -t -i:$LITE_LLM_PORT) || true
+kill -9 $(lsof -t -i:$FAST_API_PORT) 2>/dev/null || true
+kill -9 $(lsof -t -i:$LITE_LLM_PORT) 2>/dev/null || true
 
 ##############
 # Create logs directory if it doesn't exist
@@ -55,7 +55,7 @@ touch "$SPAN_LOGS_FILE"
 
 # Start uvicorn with 8 workers for better concurrency
 # Note: --reload doesn't work with multiple workers, so we remove it for production
-uvicorn load_test_agent.main:app --host 0.0.0.0 --port $FAST_API_PORT --workers 8 > "$FASTAPI_LOG_FILE" 2>&1 &
+uvicorn load_test_agent.main:app --host 0.0.0.0 --port $FAST_API_PORT --workers 8 --reload > "$FASTAPI_LOG_FILE" 2>&1 &
 FAST_API_PID=$!
 echo "FastAPI started with PID: $FAST_API_PID"
 
