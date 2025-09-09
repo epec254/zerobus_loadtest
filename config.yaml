@@ -1,7 +1,61 @@
 # LiteLLM Configuration for Azure OpenAI GPT-5 and o3
 # Following the Claude responses API tutorial setup
 
+
 model_list:
+  - model_name: claude-opus-4-1
+    litellm_params:
+      model: vertex_ai/claude-opus-4-1@20250805
+      vertex_project: "pm-team-test"
+      vertex_location: "us-east5"
+  - model_name: claude-sonnet-4
+    litellm_params:
+      model: vertex_ai/claude-sonnet-4@20250514
+      vertex_project: "pm-team-test"
+      vertex_location: "us-east5"
+  - model_name: claude-3-5-haiku
+    litellm_params:
+      model: vertex_ai/claude-3-5-haiku@20241022
+      vertex_project: "pm-team-test"
+      vertex_location: "us-east5"
+  - model_name: gpt-5
+    litellm_params:
+      model: azure/gpt-5
+      api_key: os.environ/AZURE_API_KEY
+      api_base: os.environ/AZURE_API_BASE
+      api_version: os.environ/AZURE_API_VERSION
+      drop_params: true
+      additional_drop_params: ["max_tokens"]
+      model_info:
+        base_model: azure/gpt-5
+  - model_name: o3
+    litellm_params:
+      model: azure/o3
+      api_key: os.environ/AZURE_API_KEY
+      api_base: os.environ/AZURE_API_BASE
+      api_version: os.environ/AZURE_API_VERSION
+      drop_params: true
+      additional_drop_params: ["max_tokens"]
+      model_info:
+        base_model: azure/o3
+  - model_name: gpt-41-mini
+    litellm_params:
+      model: azure/gpt-4.1-mini
+      api_key: os.environ/AZURE_API_KEY
+      api_base: os.environ/AZURE_API_BASE
+      api_version: os.environ/AZURE_API_VERSION
+      drop_params: true
+      model_info:
+        base_model: azure/gpt-4.1-mini
+  - model_name: gpt-5-nano
+    litellm_params:
+      model: azure/gpt-5-nano
+      api_key: os.environ/AZURE_API_KEY
+      api_base: os.environ/AZURE_API_BASE
+      api_version: os.environ/AZURE_API_VERSION
+      drop_params: true
+      model_info:
+        base_model: azure/gpt-5-nano
   - model_name: gpt-4o-mini
     litellm_params:
       model: azure/ep-gpt-4o-mini
@@ -11,6 +65,7 @@ model_list:
       drop_params: true
       model_info:
         base_model: azure/gpt-4o-mini
+
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY  # Change this to a secure key
