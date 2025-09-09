@@ -55,7 +55,7 @@ touch "$SPAN_LOGS_FILE"
 
 # Start uvicorn with 8 workers for better concurrency
 # Note: --reload doesn't work with multiple workers, so we remove it for production
-uvicorn load_test_agent.main:app --host 0.0.0.0 --port $FAST_API_PORT --workers 8 --reload --reload-dir load_test_agent > "$FASTAPI_LOG_FILE" 2>&1 &
+uvicorn load_test_agent.main:app --host 0.0.0.0 --port $FAST_API_PORT --workers 8 --reload --reload-dir load_test_agent --reload-include .env > "$FASTAPI_LOG_FILE" 2>&1 &
 FAST_API_PID=$!
 echo "FastAPI started with PID: $FAST_API_PID"
 
