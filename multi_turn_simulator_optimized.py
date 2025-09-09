@@ -28,8 +28,17 @@ import requests
 
 
 load_dotenv()
+import os
 
 import mlflow
+
+MLFLOW_SYNTHETIC_EXPERIMENT_ID = os.getenv("MLFLOW_SYNTHETIC_EXPERIMENT_ID")    
+if not MLFLOW_SYNTHETIC_EXPERIMENT_ID:
+    raise ValueError("MLFLOW_SYNTHETIC_EXPERIMENT_ID environment variable must be set.")
+
+
+print(f"Using MLFLOW_SYNTHETIC_EXPERIMENT_ID: {MLFLOW_SYNTHETIC_EXPERIMENT_ID}")
+mlflow.set_experiment(experiment_id=MLFLOW_SYNTHETIC_EXPERIMENT_ID)
 mlflow.openai.autolog()
 
 # Global OpenAI client configuration
@@ -467,6 +476,7 @@ class PersonaGenerator:
         
         return related if related else ["billing", "account", "product", "tech_support"]
     
+    @mlflow.trace
     def generate_persona(self, force_multi_domain: bool = False) -> Persona:
         """Generate a complete customer persona."""
         first_name = random.choice(self.FIRST_NAMES)
@@ -513,6 +523,7 @@ class OptimizedUserSimulator:
         self.template_uses = 0
         self.cache_uses = 0
     
+    @mlflow.trace
     def generate_initial_query(self, persona: Persona, state: ConversationState) -> str:
         """Generate the first message from the user."""
         first_issue = persona.issues[0]
@@ -571,6 +582,7 @@ Personality: {'frustrated and brief' if PersonalityTrait.FRUSTRATED in persona.p
         
         return result
     
+    @mlflow.trace
     def generate_response(self, persona: Persona, state: ConversationState, 
                          agent_response: str) -> Tuple[str, bool, str]:
         """Generate user's response based on agent's message."""
@@ -596,6 +608,7 @@ Personality: {'frustrated and brief' if PersonalityTrait.FRUSTRATED in persona.p
         return self._generate_continuation(persona, state, agent_response, 
                                           analysis_result["addressed_issues"]), False, ""
     
+    @mlflow.trace
     def _analyze_and_evaluate(self, persona: Persona, state: ConversationState,
                               agent_response: str) -> Dict[str, Any]:
         """Combined analysis of addressed issues and satisfaction calculation."""
@@ -724,6 +737,7 @@ Issues to check:
         
         return max(0.0, min(1.0, score))
     
+    @mlflow.trace
     def _should_end_conversation(self, persona: Persona, 
                                 state: ConversationState) -> Tuple[bool, str]:
         """Determine if the conversation should end (rule-based)."""
@@ -804,6 +818,7 @@ RULES:
         
         return response.choices[0].message.content.strip()
     
+    @mlflow.trace
     def _generate_continuation(self, persona: Persona, state: ConversationState,
                              agent_response: str, addressed_issues: List[str]) -> str:
         """Generate a continuation message."""
@@ -868,6 +883,7 @@ Type your message ({max_words} words MAX):"""
         
         return result
     
+    @mlflow.trace
     def _determine_scenario(self, persona: Persona, state: ConversationState,
                            addressed_issues: List[str]) -> str:
         """Determine the conversation scenario."""
@@ -950,6 +966,7 @@ class AgentClient:
                 print(f"Health check failed: {e}")
                 return False
     
+    @mlflow.trace
     def send_message(self, message: str, messages: List[Dict[str, Any]], 
                      customer_id: str, session_id: Optional[str] = None) -> Tuple[str, List[Dict[str, Any]], str]:
         """Send a message to the agent and get response."""
