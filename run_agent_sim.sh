@@ -86,7 +86,7 @@ mkdir -p "$LOG_FOLDER"
 LITELLM_LOG_FILE="$LOG_FOLDER/litellm.log"
 
 # Start LiteLLM proxy in background and redirect logs
-litellm --config config.yaml --port $LITE_LLM_PORT --num_workers 8 > "$LITELLM_LOG_FILE" 2>&1 &
+litellm --config config.yaml --port $LITE_LLM_PORT --num_workers 10 > "$LITELLM_LOG_FILE" 2>&1 &
 
 # Get the PID of the background process
 LITELLM_PID=$!
@@ -105,7 +105,7 @@ touch "$SPAN_LOGS_FILE"
 
 # Start uvicorn with 8 workers for better concurrency
 # Note: --reload doesn't work with multiple workers, so we remove it for production
-uvicorn load_test_agent.main:app --host 0.0.0.0 --port $FAST_API_PORT --workers 8 --reload --reload-dir load_test_agent --reload-include .env > "$FASTAPI_LOG_FILE" 2>&1 &
+uvicorn load_test_agent.main:app --host 0.0.0.0 --port $FAST_API_PORT --workers 10 --reload --reload-dir load_test_agent --reload-include .env > "$FASTAPI_LOG_FILE" 2>&1 &
 FAST_API_PID=$!
 echo "FastAPI started with PID: $FAST_API_PID"
 
@@ -136,7 +136,7 @@ sleep 5
 SIMULATOR_LOG_FILE="$LOG_FOLDER/simulator.log"
 echo "Running simulator with num-conversations=$NUM_CONVERSATIONS and parallel=$PARALLEL"
 echo "Logging to: $SIMULATOR_LOG_FILE"
-python multi_turn_simulator_async.py --num-conversations $NUM_CONVERSATIONS --parallel $PARALLEL > "$SIMULATOR_LOG_FILE" 2>&1
+python multi_turn_simulator_async.py --num-conversations $NUM_CONVERSATIONS --parallel $PARALLEL > "$SIMULATOR_LOG_FILE" 2>&1 &
 
 # After simulator completes, tail the logs
 tail -f "$SIMULATOR_LOG_FILE"
