@@ -7,8 +7,8 @@ PARALLEL=50
 while [[ $# -gt 0 ]]; do
     case $1 in
         --tracing-backend)
-            TRACING_BACKEND="$2"
-            if [[ "$TRACING_BACKEND" != "mlflow" && "$TRACING_BACKEND" != "otel_and_langfuse" ]]; then
+            TRACING_BACKEND_SET="$2"
+            if [[ "$TRACING_BACKEND_SET" != "mlflow" && "$TRACING_BACKEND_SET" != "otel_and_langfuse" ]]; then
                 echo "Error: TRACING_BACKEND must be either 'mlflow' or 'otel_and_langfuse'"
                 exit 1
             fi
@@ -30,15 +30,17 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+source .venv/bin/activate
+
 # Load environment variables from .env file if it exists
 if [ -f .env ]; then
     export $(grep -v '^#' .env | xargs)
 fi
 
 # Set TRACING_BACKEND if provided via command line
-if [ -n "$TRACING_BACKEND" ]; then
-    export TRACING_BACKEND="$TRACING_BACKEND"
-    echo "Using TRACING_BACKEND: $TRACING_BACKEND"
+if [ -n "$TRACING_BACKEND_SET" ]; then
+    export TRACING_BACKEND="$TRACING_BACKEND_SET"
+    echo "Using provided TRACING_BACKEND: $TRACING_BACKEND"
 fi
 
 # Check if FAST_API_PORT is set
@@ -66,7 +68,11 @@ kill -9 $(lsof -t -i:$LITE_LLM_PORT) 2>/dev/null || true
 # Create logs directory if it doesn't exist
 ##############
 mkdir -p logs
-LOG_FOLDER="logs/$(date +%Y%m%d_%H%M%S)"
+if [ -n "$TRACING_BACKEND" ]; then
+    LOG_FOLDER="logs/${TRACING_BACKEND}_$(date +%Y%m%d_%H%M%S)"
+else
+    LOG_FOLDER="logs/no_tracing_$(date +%Y%m%d_%H%M%S)"
+fi
 mkdir -p "$LOG_FOLDER"
 
 ##############
@@ -117,4 +123,15 @@ cleanup() {
 # Trap SIGINT and SIGTERM to cleanup
 trap cleanup SIGINT SIGTERM
 
-tail -f "$FASTAPI_LOG_FILE" "$SPAN_LOGS_FILE"
+# Wait a few seconds for services to start
+echo "Waiting for services to start..."
+sleep 5
+
+# Run the simulator
+SIMULATOR_LOG_FILE="$LOG_FOLDER/simulator.log"
+echo "Running simulator with num-conversations=$NUM_CONVERSATIONS and parallel=$PARALLEL"
+echo "Logging to: $SIMULATOR_LOG_FILE"
+python multi_turn_simulator_async.py --num-conversations $NUM_CONVERSATIONS --parallel $PARALLEL > "$SIMULATOR_LOG_FILE" 2>&1
+
+# After simulator completes, tail the logs
+tail -f "$SIMULATOR_LOG_FILE"
