@@ -55,8 +55,13 @@ if [ -z "$LITE_LLM_PORT" ]; then
     exit 1
 fi
 
-export LITE_LLM_PORT=$((8300 + RANDOM % 101))
-export FAST_API_PORT=$((8300 + RANDOM % 101))
+if [ "$TRACING_BACKEND_SET" = "mlflow" ]; then
+    export LITE_LLM_PORT=$((8300 + RANDOM % 101))
+    export FAST_API_PORT=$((8300 + RANDOM % 101))
+else
+    export LITE_LLM_PORT=$((8500 + RANDOM % 101))
+    export FAST_API_PORT=$((8500 + RANDOM % 101))
+fi
 
 ##############
 # Kill any existing processes on the ports
